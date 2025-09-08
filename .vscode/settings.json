@@ -12,8 +12,6 @@
     "files.exclude": {
         "**/__pycache__": true,
         "**/*.pyc": true,
-        ".cache": true,
-        "venv": false
     },
     "[python]": {
         "editor.formatOnSave": true,

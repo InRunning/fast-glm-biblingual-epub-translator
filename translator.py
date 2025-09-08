@@ -50,15 +50,19 @@ class GLMTranslator:
                     system_prompt = self._build_system_prompt()
                     user_prompt = self._build_user_prompt(text, context)
                     
-                    # 调用GLM API
-                    response = client.chat.completions.create(
-                        model=self.model,
-                        messages=[
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt}
-                        ],
-                        temperature=self.temperature,
-                        max_tokens=self.max_tokens
+                    # 使用asyncio.wait_for添加超时控制
+                    response = await asyncio.wait_for(
+                        asyncio.to_thread(
+                            client.chat.completions.create,
+                            model=self.model,
+                            messages=[
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt}
+                            ],
+                            temperature=self.temperature,
+                            max_tokens=self.max_tokens
+                        ),
+                        timeout=60.0  # 60秒超时
                     )
                     
                     translation = response.choices[0].message.content.strip()
@@ -72,6 +76,11 @@ class GLMTranslator:
                     self.logger.debug(f"翻译成功: {text[:50]}... -> {translation[:50]}...")
                     return translation
                     
+                except asyncio.TimeoutError:
+                    self.logger.warning(f"翻译超时 (尝试 {attempt + 1}/{self.max_retries})")
+                    if attempt < self.max_retries - 1:
+                        wait_time = (2 ** attempt) + random.uniform(0, 1)
+                        await asyncio.sleep(wait_time)
                 except Exception as e:
                     self.logger.warning(f"翻译失败 (尝试 {attempt + 1}/{self.max_retries}): {e}")
                     if attempt < self.max_retries - 1:
@@ -130,31 +139,54 @@ class GLMTranslator:
         """批量翻译段落"""
         self.logger.info(f"开始翻译 {len(paragraphs)} 个段落")
         
-        # 创建翻译任务
-        tasks = []
-        for i, paragraph in enumerate(paragraphs):
-            context = f"章节：{chapter_title}" if chapter_title else ""
-            task = self.translate_text(paragraph, context)
-            tasks.append(task)
-        
-        # 并发执行翻译
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        # 处理结果
+        # 分批处理，避免一次性创建过多并发任务
+        batch_size = min(10, len(paragraphs))  # 每批最多10个
         translations = []
         failed_count = 0
         
-        for i, result in enumerate(results):
-            if isinstance(result, Exception):
-                self.logger.error(f"段落 {i+1} 翻译异常: {result}")
-                translations.append(f"[翻译失败] {paragraphs[i]}")
-                failed_count += 1
-            elif result is None:
-                self.logger.warning(f"段落 {i+1} 翻译为空")
-                translations.append(f"[翻译失败] {paragraphs[i]}")
-                failed_count += 1
-            else:
-                translations.append(result)
+        for i in range(0, len(paragraphs), batch_size):
+            batch = paragraphs[i:i+batch_size]
+            batch_start = i + 1
+            batch_end = min(i + batch_size, len(paragraphs))
+            
+            self.logger.info(f"处理第 {batch_start}-{batch_end} 段落")
+            
+            # 创建当前批次的翻译任务
+            tasks = []
+            for paragraph in batch:
+                context = f"章节：{chapter_title}" if chapter_title else ""
+                task = self.translate_text(paragraph, context)
+                tasks.append(task)
+            
+            # 执行当前批次
+            try:
+                batch_results = await asyncio.wait_for(
+                    asyncio.gather(*tasks, return_exceptions=True),
+                    timeout=300.0  # 5分钟批次超时
+                )
+                
+                # 处理批次结果
+                for j, result in enumerate(batch_results):
+                    if isinstance(result, Exception):
+                        self.logger.error(f"段落 {i+j+1} 翻译异常: {result}")
+                        translations.append(f"[翻译失败] {batch[j]}")
+                        failed_count += 1
+                    elif result is None:
+                        self.logger.warning(f"段落 {i+j+1} 翻译为空")
+                        translations.append(f"[翻译失败] {batch[j]}")
+                        failed_count += 1
+                    else:
+                        translations.append(result)
+                
+                # 批次间延迟，避免API限流
+                if i + batch_size < len(paragraphs):
+                    await asyncio.sleep(2.0)
+                    
+            except asyncio.TimeoutError:
+                self.logger.error(f"批次 {batch_start}-{batch_end} 超时，标记为失败")
+                for paragraph in batch:
+                    translations.append(f"[翻译超时] {paragraph}")
+                    failed_count += 1
         
         self.logger.info(f"翻译完成: 成功 {len(paragraphs) - failed_count}/{len(paragraphs)}")
         
@@ -177,14 +209,19 @@ class GLMTranslator:
         
         try:
             client = self.get_next_client()
-            response = client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.1,  # 标题翻译使用更低的温度
-                max_tokens=100
+            
+            response = await asyncio.wait_for(
+                asyncio.to_thread(
+                    client.chat.completions.create,
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt}
+                    ],
+                    temperature=0.1,  # 标题翻译使用更低的温度
+                    max_tokens=100
+                ),
+                timeout=30.0  # 30秒超时
             )
             
             translation = response.choices[0].message.content.strip()
@@ -193,6 +230,9 @@ class GLMTranslator:
             self.logger.debug(f"标题翻译结果: {title} -> {translation}")
             return translation
             
+        except asyncio.TimeoutError:
+            self.logger.error(f"标题翻译超时: {title}")
+            return f"[翻译超时] {title}"
         except Exception as e:
             self.logger.error(f"标题翻译失败: {e}")
             return f"[翻译失败] {title}"

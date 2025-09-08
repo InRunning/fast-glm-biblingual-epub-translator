@@ -11,7 +11,7 @@
                 "-o",
                 "books/ebooklib_bilingual.epub",
                 "--concurrent",
-                "2",
+                "190",
                 "-v"
             ],
             "console": "integratedTerminal",
