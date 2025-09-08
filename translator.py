@@ -134,13 +134,138 @@ class GLMTranslator:
         
         return translation
     
+    async def translate_paragraphs_batch(self, paragraphs: List[str], 
+                                       chapter_title: str = "") -> List[str]:
+        """批量翻译多个段落（一次API调用处理多个段落）"""
+        if not paragraphs:
+            return []
+            
+        # 构建批量翻译的提示词
+        system_prompt = """你是一个专业的英文到中文翻译专家。请按照以下格式批量翻译多个英文段落：
+
+要求：
+1. 保持段落顺序，逐个翻译
+2. 每个翻译结果单独一行，使用"译文X："作为前缀
+3. 准确翻译，保持原文语义和语调
+4. 使用流畅自然的中文表达
+5. 不要添加任何解释或注释
+
+输出格式：
+译文1：[第一段的中文翻译]
+译文2：[第二段的中文翻译]
+译文3：[第三段的中文翻译]
+..."""
+
+        # 构建包含所有段落的用户提示
+        context = f"章节：{chapter_title}\n\n" if chapter_title else ""
+        paragraphs_text = ""
+        for i, paragraph in enumerate(paragraphs, 1):
+            paragraphs_text += f"段落{i}：{paragraph}\n\n"
+        
+        user_prompt = f"{context}请将以下英文段落逐个翻译为中文：\n\n{paragraphs_text.strip()}"
+        
+        try:
+            async with self.semaphore:
+                client = self.get_next_client()
+                
+                response = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        client.chat.completions.create,
+                        model=self.model,
+                        messages=[
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                        temperature=self.temperature,
+                        max_tokens=min(self.max_tokens * len(paragraphs), 8000)  # 根据段落数量调整max_tokens
+                    ),
+                    timeout=120.0  # 批量翻译给更长时间
+                )
+                
+                translation_text = response.choices[0].message.content.strip()
+                
+                # 解析批量翻译结果
+                translations = self._parse_batch_translations(translation_text, paragraphs)
+                
+                self.logger.debug(f"批量翻译成功: {len(paragraphs)} 个段落")
+                return translations
+                
+        except asyncio.TimeoutError:
+            self.logger.error(f"批量翻译超时，回退到逐个翻译")
+            return await self._fallback_individual_translation(paragraphs, chapter_title)
+        except Exception as e:
+            self.logger.error(f"批量翻译失败: {e}，回退到逐个翻译")
+            return await self._fallback_individual_translation(paragraphs, chapter_title)
+    
+    def _parse_batch_translations(self, translation_text: str, original_paragraphs: List[str]) -> List[str]:
+        """解析批量翻译的结果"""
+        translations = []
+        lines = translation_text.split('\n')
+        
+        # 尝试解析"译文X："格式
+        translation_lines = []
+        for line in lines:
+            line = line.strip()
+            if line.startswith('译文') and '：' in line:
+                # 提取"译文X："后面的内容
+                content = line.split('：', 1)[1].strip()
+                if content:
+                    translation_lines.append(content)
+        
+        # 如果解析的翻译数量与原文一致，使用解析结果
+        if len(translation_lines) == len(original_paragraphs):
+            return translation_lines
+        
+        # 否则尝试按行分割
+        all_lines = [line.strip() for line in lines if line.strip()]
+        if len(all_lines) == len(original_paragraphs):
+            return all_lines
+        
+        # 如果都不匹配，返回错误标记
+        self.logger.warning(f"批量翻译结果解析失败，期望{len(original_paragraphs)}个翻译，得到{len(translation_lines)}个")
+        return [f"[解析失败] {p}" for p in original_paragraphs]
+    
+    async def _fallback_individual_translation(self, paragraphs: List[str], chapter_title: str) -> List[str]:
+        """回退到逐个翻译的方法"""
+        self.logger.info(f"回退到逐个翻译 {len(paragraphs)} 个段落")
+        translations = []
+        
+        for i, paragraph in enumerate(paragraphs):
+            context = f"章节：{chapter_title}" if chapter_title else ""
+            try:
+                result = await self.translate_text(paragraph, context)
+                if result:
+                    translations.append(result)
+                else:
+                    translations.append(f"[翻译失败] {paragraph}")
+            except Exception as e:
+                self.logger.error(f"段落 {i+1} 翻译失败: {e}")
+                translations.append(f"[翻译失败] {paragraph}")
+            
+            # 个别翻译间的短暂延迟
+            await asyncio.sleep(0.5)
+        
+        return translations
+
     async def translate_paragraphs(self, paragraphs: List[str], 
                                  chapter_title: str = "") -> List[str]:
-        """批量翻译段落"""
+        """智能批量翻译段落"""
         self.logger.info(f"开始翻译 {len(paragraphs)} 个段落")
         
-        # 分批处理，避免一次性创建过多并发任务
-        batch_size = min(10, len(paragraphs))  # 每批最多10个
+        if not paragraphs:
+            return []
+        
+        # 根据段落数量和长度决定翻译策略
+        total_chars = sum(len(p) for p in paragraphs)
+        
+        # 如果段落较少且总字符数不太大，尝试批量翻译
+        if len(paragraphs) <= 15 and total_chars <= 3000:
+            self.logger.info("使用批量翻译模式")
+            return await self.translate_paragraphs_batch(paragraphs, chapter_title)
+        
+        # 否则分批处理，每批尝试批量翻译
+        self.logger.info("使用分批批量翻译模式")
+        batch_size = min(8, len(paragraphs))  # 每批最多8个段落
         translations = []
         failed_count = 0
         
@@ -149,44 +274,27 @@ class GLMTranslator:
             batch_start = i + 1
             batch_end = min(i + batch_size, len(paragraphs))
             
-            self.logger.info(f"处理第 {batch_start}-{batch_end} 段落")
+            self.logger.info(f"批量翻译第 {batch_start}-{batch_end} 段落")
             
-            # 创建当前批次的翻译任务
-            tasks = []
-            for paragraph in batch:
-                context = f"章节：{chapter_title}" if chapter_title else ""
-                task = self.translate_text(paragraph, context)
-                tasks.append(task)
-            
-            # 执行当前批次
             try:
-                batch_results = await asyncio.wait_for(
-                    asyncio.gather(*tasks, return_exceptions=True),
-                    timeout=300.0  # 5分钟批次超时
-                )
+                batch_translations = await self.translate_paragraphs_batch(batch, chapter_title)
                 
-                # 处理批次结果
-                for j, result in enumerate(batch_results):
-                    if isinstance(result, Exception):
-                        self.logger.error(f"段落 {i+j+1} 翻译异常: {result}")
-                        translations.append(f"[翻译失败] {batch[j]}")
-                        failed_count += 1
-                    elif result is None:
-                        self.logger.warning(f"段落 {i+j+1} 翻译为空")
-                        translations.append(f"[翻译失败] {batch[j]}")
-                        failed_count += 1
-                    else:
-                        translations.append(result)
+                # 检查批量翻译结果
+                success_count = len([t for t in batch_translations if not t.startswith('[翻译失败]') and not t.startswith('[解析失败]')])
+                translations.extend(batch_translations)
+                failed_count += len(batch) - success_count
                 
-                # 批次间延迟，避免API限流
+                self.logger.info(f"批次完成: 成功 {success_count}/{len(batch)}")
+                
+                # 批次间延迟
                 if i + batch_size < len(paragraphs):
-                    await asyncio.sleep(2.0)
+                    await asyncio.sleep(3.0)
                     
-            except asyncio.TimeoutError:
-                self.logger.error(f"批次 {batch_start}-{batch_end} 超时，标记为失败")
-                for paragraph in batch:
-                    translations.append(f"[翻译超时] {paragraph}")
-                    failed_count += 1
+            except Exception as e:
+                self.logger.error(f"批次 {batch_start}-{batch_end} 处理失败: {e}")
+                # 整个批次失败，标记为失败
+                translations.extend([f"[翻译失败] {p}" for p in batch])
+                failed_count += len(batch)
         
         self.logger.info(f"翻译完成: 成功 {len(paragraphs) - failed_count}/{len(paragraphs)}")
         

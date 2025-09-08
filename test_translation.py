@@ -39,17 +39,39 @@ async def test_translation():
     test_paragraphs = [
         "About EbookLib",
         "EbookLib is a Python library for managing EPUB2/EPUB3.",
-        "It's capable of reading and writing EPUB files programmatically."
+        "It's capable of reading and writing EPUB files programmatically.",
+        "The API is designed to be as simple as possible.",
+        "EbookLib supports covers, table of contents, spine, guide, metadata and etc."
     ]
     
     print(f"\n📚 测试批量翻译 ({len(test_paragraphs)} 个段落)")
+    print("原文:")
+    for i, para in enumerate(test_paragraphs, 1):
+        print(f"  {i}. {para}")
     
     try:
         results = await translator.translate_paragraphs(test_paragraphs)
-        for i, result in enumerate(results):
-            print(f"  {i+1}. {result}")
+        print("\n译文:")
+        for i, result in enumerate(results, 1):
+            print(f"  {i}. {result}")
+            
+        # 统计翻译质量
+        failed_count = len([r for r in results if r.startswith('[翻译失败]') or r.startswith('[解析失败]')])
+        success_count = len(results) - failed_count
+        print(f"\n📊 翻译统计: 成功 {success_count}/{len(results)}")
+        
     except Exception as e:
         print(f"❌ 批量翻译失败: {e}")
+    
+    # 测试纯批量翻译（一次API调用）
+    print(f"\n🚀 测试纯批量翻译模式")
+    try:
+        batch_results = await translator.translate_paragraphs_batch(test_paragraphs[:3])
+        print("纯批量翻译结果:")
+        for i, result in enumerate(batch_results, 1):
+            print(f"  {i}. {result}")
+    except Exception as e:
+        print(f"❌ 纯批量翻译失败: {e}")
 
 if __name__ == "__main__":
     asyncio.run(test_translation())
