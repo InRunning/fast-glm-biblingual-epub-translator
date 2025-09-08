@@ -1,0 +1,13 @@
+# 环境变量模板 - 复制到.env文件中使用
+
+# GLM API Keys - 请将您的实际API密钥填写在这里
+GLM_API_KEYS=your_api_key_1,your_api_key_2,your_api_key_3
+
+# 其他可选配置
+# PYTHONPATH=.
+# LOG_LEVEL=INFO
+
+# 使用方法：
+# 1. 将此文件复制为 .env
+# 2. 填入您的真实API密钥
+# 3. 运行翻译工具

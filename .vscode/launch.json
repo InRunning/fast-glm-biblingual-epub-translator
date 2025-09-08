@@ -1,0 +1,75 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "翻译测试书籍",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/epub_translator.py",
+            "args": [
+                "books/ebooklib.epub",
+                "-o",
+                "books/ebooklib_bilingual.epub",
+                "--concurrent",
+                "2",
+                "-v"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "envFile": "${workspaceFolder}/.env",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            },
+            "python": "${workspaceFolder}/venv/bin/python"
+        },
+        {
+            "name": "EPUB翻译 - 显示帮助",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/epub_translator.py",
+            "args": [
+                "--help"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "python": "${workspaceFolder}/venv/bin/python"
+        },
+        {
+            "name": "EPUB翻译 - 显示缓存统计",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/epub_translator.py",
+            "args": [
+                "--cache-stats"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "python": "${workspaceFolder}/venv/bin/python"
+        },
+        {
+            "name": "EPUB翻译 - 清理缓存",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/epub_translator.py",
+            "args": [
+                "--clear-cache"
+            ],
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "python": "${workspaceFolder}/venv/bin/python"
+        },
+        {
+            "name": "运行示例脚本",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/example.py",
+            "console": "integratedTerminal",
+            "justMyCode": false,
+            "envFile": "${workspaceFolder}/.env",
+            "env": {
+                "PYTHONPATH": "${workspaceFolder}"
+            },
+            "python": "${workspaceFolder}/venv/bin/python"
+        }
+    ]
+}

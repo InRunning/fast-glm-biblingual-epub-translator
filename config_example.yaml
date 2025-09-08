@@ -1,0 +1,29 @@
+# GLM API 配置
+glm:
+  api_keys: []  # 在这里添加你的API keys，或使用环境变量
+  base_url: "https://open.bigmodel.cn/api/paas/v4/"
+  model: "glm-4.5"
+  max_retries: 3
+  timeout: 30.0
+
+# 并发配置
+concurrency:
+  max_concurrent: 3
+  request_delay: 0.5  # 请求间延迟(秒)
+
+# 翻译配置
+translation:
+  source_language: "English"
+  target_language: "Chinese"
+  temperature: 0.3
+  max_tokens: 2000
+
+# 缓存配置
+cache:
+  directory: ".cache"
+  enabled: true
+
+# 日志配置
+logging:
+  level: "INFO"
+  file: "translator.log"

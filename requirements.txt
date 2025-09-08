@@ -1,0 +1,9 @@
+ebooklib>=0.18
+zai-sdk>=0.0.3.3
+asyncio
+aiohttp>=3.8.0
+rich>=13.0.0
+click>=8.1.0
+pyyaml>=6.0
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
